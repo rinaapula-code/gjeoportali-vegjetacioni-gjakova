@@ -1,0 +1,132 @@
+
+<!DOCTYPE html>
+<html lang="sq">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <title>Gjeoportali i Vegjetacionit - Gjakove</title>
+
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/ol@10.6.1/ol.css">
+    <link rel="stylesheet" href="css/style.css">
+
+    <script defer src="https://cdn.jsdelivr.net/npm/ol@10.6.1/dist/ol.js"></script>
+    <script defer src="script.js"></script>
+</head>
+
+<body>
+
+<header>
+    <div class="brand">
+        <div>
+            <h1>GJEOPORTALI I VEGJETACIONIT - GJAKOVË</h1>
+            <p>Monitorimi dhe analiza e ndryshimeve të vegjetacionit 2016–2026</p>
+        </div>
+    </div>
+    <div class="author">Autore: Rina Shllaku</div>
+</header>
+
+<nav class="toolbar">
+    <button id="togglePanel">☰ Shtresat</button>
+    <button id="home">Pamja fillestare</button>
+    <button id="identify">Identifikimi</button>
+    <button id="distance">Distanca</button>
+    <button id="area">Sipërfaqja</button>
+    <button id="compare">Krahasimi</button>
+    <button id="clear">Pastro</button>
+    <button id="print">Printo</button>
+</nav>
+
+<main id="workspace">
+
+    <aside id="sidebar">
+
+        <section>
+            <h2>HARTAT BAZË</h2>
+
+            <label class="choice">
+                <input type="radio" name="base" value="osm" checked>
+                OpenStreetMap
+            </label>
+
+            <label class="choice">
+                <input type="radio" name="base" value="sat">
+                Harta satelitore
+            </label>
+
+            <label class="choice">
+                <input type="radio" name="base" value="none">
+                Pa hartë bazë
+            </label>
+        </section>
+
+        <div id="layerList"></div>
+
+        <section>
+            <h2>TRANSPARENCA</h2>
+
+            <input type="range" id="opacity"
+                   min="0" max="100" value="85">
+
+            <output id="opacityLabel">85%</output>
+        </section>
+
+        <section>
+            <h2>LEGJENDA</h2>
+            <div id="legends"></div>
+        </section>
+
+        <section class="connection">
+            <h2>GEOSERVER</h2>
+            <input id="endpoint" type="url">
+            <button id="connect">Lidhu</button>
+            <p id="connectionStatus"></p>
+        </section>
+
+    </aside>
+
+    <div id="mapArea">
+
+        <div id="map"></div>
+
+        <div id="swipePanel" hidden>
+
+            <h3>Krahasimi ndërmjet viteve</h3>
+
+            <label>Majtas</label>
+            <select id="leftLayer"></select>
+
+            <label>Djathtas</label>
+            <select id="rightLayer"></select>
+
+            <input type="range" id="swipe"
+                   min="0" max="100" value="50">
+
+            <button id="closeSwipe">Mbyll krahasimin</button>
+
+        </div>
+
+        <div id="swipeLine" hidden></div>
+
+        <div id="result" hidden>
+            <button id="closeResult">×</button>
+            <h3 id="resultTitle"></h3>
+            <div id="resultText"></div>
+        </div>
+
+        <div id="mapHint">
+            Mirë se vini në Gjeoportalin e Vegjetacionit
+        </div>
+
+    </div>
+
+</main>
+
+<footer>
+    <span>QGIS | GeoServer | OpenLayers</span>
+    <span id="coords">Koordinatat: —</span>
+    <span>© 2026 | Autore: Rina Shllaku</span>
+</footer>
+
+</body>
+</html>
