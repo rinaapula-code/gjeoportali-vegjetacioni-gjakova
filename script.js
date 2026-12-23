@@ -6,6 +6,10 @@
 
 const $ = id => document.getElementById(id);
 
+// I njejti prag responsive si ne CSS.
+const mobileLayout = window.matchMedia("(max-width: 700px), (orientation: landscape) and (max-height: 500px) and (max-width: 1000px)");
+const defaultStudyExtent = [2244765.1220, 5198423.2956, 2294377.3433, 5245278.7933];
+
 const workspace = "vegjetacioni_gjakova";
 
 let wmsURL =
@@ -406,7 +410,7 @@ function findCoordinates() {
     });
     $("coords").textContent = "Lon: " + lon.toFixed(5) + "° | Lat: " + lat.toFixed(5) + "°";
     showResult("Kërkimi sipas koordinatave", $("coords").textContent);
-    if (window.innerWidth <= 700) {
+    if (mobileLayout.matches) {
         $("sidebar").hidden = true;
         setTimeout(() => map.updateSize(), 100);
     }
@@ -524,8 +528,25 @@ $("opacity").addEventListener("input", function () {
 
 // PAMJA FILLESTARE
 
-$("home").onclick = function () {
+function fitMobileStudyArea(duration = 0) {
+    map.updateSize();
+    const size = map.getSize();
+    if (size && size[0] > 64 && size[1] > 80) {
+        map.getView().fit(defaultStudyExtent, {
+            size: size,
+            padding: [24, 24, 36, 24],
+            maxZoom: 12,
+            duration: duration
+        });
+    }
+}
 
+$("home").onclick = function () {
+    if (mobileLayout.matches) {
+        $("sidebar").hidden = true;
+        fitMobileStudyArea(500);
+        return;
+    }
     map.getView().animate({
         center: ol.proj.fromLonLat([20.43, 42.40]),
         zoom: 10.5,
@@ -555,9 +576,24 @@ $("togglePanel").onclick = function () {
     }, 100);
 };
 
-if (window.innerWidth <= 700) {
+if (mobileLayout.matches) {
     $("sidebar").hidden = true;
-    map.updateSize();
+    requestAnimationFrame(() => fitMobileStudyArea());
+}
+
+mobileLayout.addEventListener("change", (event) => {
+    $("sidebar").hidden = event.matches;
+    requestAnimationFrame(() => {
+        map.updateSize();
+        if (event.matches) fitMobileStudyArea();
+    });
+});
+
+window.addEventListener("resize", () => map.updateSize());
+
+if (typeof ResizeObserver !== "undefined") {
+    const mapSizeObserver = new ResizeObserver(() => map.updateSize());
+    mapSizeObserver.observe($("mapArea"));
 }
 
 // PANELI I REZULTATEVE
@@ -588,6 +624,10 @@ function activateTool(tool) {
 
     currentTool = tool;
     identifyRequest++;
+    if (tool && mobileLayout.matches) {
+        $("sidebar").hidden = true;
+        map.updateSize();
+    }
 
     ["identify", "distance", "area"].forEach(function (id) {
         $(id).classList.toggle("active", id === tool);
@@ -935,7 +975,7 @@ $("compare").onclick = function () {
     $("swipeLine").hidden = false;
     $("compare").classList.add("active");
 
-    if (window.innerWidth <= 700) {
+    if (mobileLayout.matches) {
         $("sidebar").hidden = true;
         map.updateSize();
     }
