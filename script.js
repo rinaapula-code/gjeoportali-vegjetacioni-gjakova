@@ -74,6 +74,8 @@ const groups = [
 
 const layers = {};
 const checkboxes = {};
+const layerRows = [];
+const layerSections = [];
 
 const allDefinitions = groups.flatMap(g => g.layers);
 
@@ -278,6 +280,8 @@ groups.forEach(function (group) {
 
     const heading = document.createElement("h2");
     heading.textContent = group.title;
+    const entries = [];
+    layerSections.push({ section, entries });
 
     section.appendChild(heading);
 
@@ -305,11 +309,117 @@ groups.forEach(function (group) {
         label.appendChild(checkbox);
         label.appendChild(document.createTextNode(title));
 
+        const entry = { label, name, title, group: group.title };
+        layerRows.push(entry);
+        entries.push(entry);
         section.appendChild(label);
     });
 
     $("layerList").appendChild(section);
 });
+
+// KERKIMI DHE FILTRIMI I SHTRESAVE + KERKIMI ME KOORDINATA
+
+const searchSection = document.createElement("section");
+const searchHeading = document.createElement("h2");
+searchHeading.textContent = "KËRKIMI";
+searchSection.appendChild(searchHeading);
+
+function addSearchLabel(text, id) {
+    const label = document.createElement("label");
+    label.htmlFor = id;
+    label.textContent = text;
+    Object.assign(label.style, { display: "block", fontSize: "13px", margin: "10px 0 5px" });
+    searchSection.appendChild(label);
+}
+
+function addSearchInput(id, placeholder) {
+    const input = document.createElement("input");
+    input.id = id;
+    input.type = "search";
+    input.placeholder = placeholder;
+    Object.assign(input.style, {
+        width: "100%", boxSizing: "border-box", padding: "9px",
+        border: "1px solid #b9c8bd", borderRadius: "5px", fontSize: "14px"
+    });
+    searchSection.appendChild(input);
+    return input;
+}
+
+addSearchLabel("Filtro shtresat", "layerSearch");
+const layerSearch = addSearchInput("layerSearch", "p.sh. NDVI 2018");
+const filterStatus = document.createElement("div");
+filterStatus.setAttribute("aria-live", "polite");
+Object.assign(filterStatus.style, { fontSize: "12px", marginTop: "5px" });
+searchSection.appendChild(filterStatus);
+
+function normalizeSearch(text) {
+    return text.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+}
+
+function filterLayers(value) {
+    const terms = normalizeSearch(value).trim().split(/\s+/).filter(Boolean);
+    let count = 0;
+    layerRows.forEach(entry => {
+        const haystack = normalizeSearch(entry.title + " " + entry.name + " " + entry.group);
+        const match = terms.every(term => haystack.includes(term));
+        entry.label.style.display = match ? "" : "none";
+        entry.matches = match;
+        if (match) count++;
+    });
+    layerSections.forEach(({section, entries}) => {
+        section.style.display = entries.some(entry => entry.matches) ? "" : "none";
+    });
+    filterStatus.textContent = terms.length ? count + " nga 9 shtresa" : "9 shtresa";
+}
+
+layerSearch.addEventListener("input", () => filterLayers(layerSearch.value));
+filterLayers("");
+
+addSearchLabel("Koordinatat (Lon, Lat – WGS 84)", "coordinateSearch");
+const coordinateSearch = addSearchInput("coordinateSearch", "20.43, 42.40");
+const coordinateButton = document.createElement("button");
+coordinateButton.type = "button";
+coordinateButton.textContent = "Gjej në hartë";
+Object.assign(coordinateButton.style, {
+    width: "100%", padding: "8px", marginTop: "7px",
+    color: "#fff", background: "#174b34", border: "0", borderRadius: "5px", cursor: "pointer"
+});
+searchSection.appendChild(coordinateButton);
+
+function findCoordinates() {
+    const match = coordinateSearch.value.trim().match(/^([+-]?\d+(?:\.\d+)?)\s*[,;\s]\s*([+-]?\d+(?:\.\d+)?)$/);
+    if (!match) {
+        showResult("Kërkimi", "Shkruaj koordinatat si Lon, Lat, p.sh. 20.43, 42.40.");
+        return;
+    }
+    const lon = Number(match[1]);
+    const lat = Number(match[2]);
+    if (Math.abs(lon) > 180 || Math.abs(lat) > 85.05112878) {
+        showResult("Kërkimi", "Koordinatat janë jashtë kufijve të hartës.");
+        return;
+    }
+    map.getView().animate({
+        center: ol.proj.fromLonLat([lon, lat]),
+        zoom: 14,
+        duration: 500
+    });
+    $("coords").textContent = "Lon: " + lon.toFixed(5) + "° | Lat: " + lat.toFixed(5) + "°";
+    showResult("Kërkimi sipas koordinatave", $("coords").textContent);
+    if (window.innerWidth <= 700) {
+        $("sidebar").hidden = true;
+        setTimeout(() => map.updateSize(), 100);
+    }
+}
+coordinateButton.onclick = findCoordinates;
+coordinateSearch.addEventListener("keydown", event => {
+    if (event.key === "Enter") {
+        event.preventDefault();
+        findCoordinates();
+    }
+});
+
+$("layerList").before(searchSection);
 
 // NDRYSHIMI I HARTES BAZE
 
@@ -465,6 +575,7 @@ $("closeResult").onclick = function () {
 
 // FUNKSIONET E HARTES
 
+let identifyRequest = 0;
 let currentTool = null;
 let draw = null;
 
@@ -476,6 +587,7 @@ function activateTool(tool) {
     }
 
     currentTool = tool;
+    identifyRequest++;
 
     ["identify", "distance", "area"].forEach(function (id) {
         $(id).classList.toggle("active", id === tool);
@@ -486,6 +598,41 @@ function activateTool(tool) {
         tool === "distance" ? "Vizato vijën. Klik i dyfishtë për përfundim." :
         tool === "area" ? "Vizato poligonin. Klik i dyfishtë për përfundim." :
         "Zgjidh një vegël ose navigo në hartë.";
+}
+
+// Leximi i ngjyres origjinale te PNG-se, jo i vleres numerike te NDVI.
+function rasterPixel(meta, coordinate, image) {
+    const [west, south, east, north] = meta.extent;
+    const width = image.naturalWidth;
+    const height = image.naturalHeight;
+    const col = Math.floor((coordinate[0] - west) * width / (east - west));
+    const row = Math.floor((north - coordinate[1]) * height / (north - south));
+    if (col < 0 || row < 0 || col >= width || row >= height) return null;
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 1;
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    ctx.drawImage(image, col, row, 1, 1, 0, 0, 1, 1);
+    return [...ctx.getImageData(0, 0, 1, 1).data];
+}
+
+async function identifyPublicRaster(name, coordinate) {
+    const meta = await loadRasterMetadata(name);
+    const image = new Image();
+    await new Promise((resolve, reject) => {
+        image.onload = resolve;
+        image.onerror = reject;
+        image.src = meta.url;
+    });
+    const pixel = rasterPixel(meta, coordinate, image);
+    if (!pixel || pixel[3] === 0) return "Jashtë mbulimit të rasterit ose pa të dhëna.";
+    const [r, g, b] = pixel;
+    const hex = "#" + [r,g,b].map(value => value.toString(16).padStart(2,"0")).join("");
+    if (name.includes("RGB")) return "Ngjyra e imazhit RGB: " + r + ", " + g + ", " + b + ".";
+    const legend = name.includes("vs") ? comparisonLegend : ndviLegend;
+    const category = legend.find(([color]) => color.toLowerCase() === hex);
+    return category
+        ? "Klasa e paraqitur: " + category[1] + "."
+        : "Ngjyra e pikselit: " + hex + ". Nuk përputhet saktësisht me një ngjyrë të legjendës.";
 }
 
 // IDENTIFIKIMI I VLERAVE NDVI
@@ -500,6 +647,7 @@ $("identify").onclick = function () {
 map.on("singleclick", async function (event) {
 
     if (currentTool !== "identify") return;
+    const requestId = ++identifyRequest;
 
     let selected = Object.keys(layers).filter(
         name => layers[name].getVisible()
@@ -521,11 +669,18 @@ map.on("singleclick", async function (event) {
     if (publicMode) {
         const [lon, lat] = ol.proj.toLonLat(event.coordinate);
         const title = allDefinitions.find(([name]) => name === selected)?.[1] || selected;
-        showResult(
-            "Identifikimi – " + title,
-            "Lon: " + lon.toFixed(5) + "° | Lat: " + lat.toFixed(5) +
-            "°. Shtresa publike është imazh PNG. Vlerat origjinale të pikselit kërkojnë GeoServer."
-        );
+        const coords = "Lon: " + lon.toFixed(5) + "° | Lat: " + lat.toFixed(5) + "°. ";
+        showResult("Identifikimi – " + title, coords + "Duke lexuar pikselin...");
+        try {
+            const info = await identifyPublicRaster(selected, event.coordinate);
+            if (requestId !== identifyRequest || currentTool !== "identify") return;
+            showResult("Identifikimi – " + title, coords + info +
+                " PNG i renderuar; jo vlera origjinale numerike e rasterit.");
+        } catch (error) {
+            if (requestId !== identifyRequest || currentTool !== "identify") return;
+            showResult("Identifikimi – " + title, coords +
+                "Ngjyra nuk mund të lexohej. Vlerat origjinale kërkojnë GeoServer.");
+        }
         return;
     }
 
