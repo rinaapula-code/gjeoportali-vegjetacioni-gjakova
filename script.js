@@ -74,6 +74,22 @@ const allDefinitions = groups.flatMap(g => g.layers);
 
 function createSource(name) {
 
+    if (location.hostname === "rinaapula-code.github.io" &&
+        name === "Gjakova_2016_NDVI") {
+
+        return new ol.source.ImageStatic({
+            url: "./NDVI_2016.png",
+            projection: "EPSG:3857",
+            imageExtent: [
+                2244765.1220,
+                5198423.2956,
+                2294377.3433,
+                5245278.7933
+            ],
+            interpolate: false
+        });
+    }
+
     const source = new ol.source.ImageWMS({
         url: wmsURL,
         params: {
@@ -106,7 +122,7 @@ function createSource(name) {
 function createLayer(name) {
     return new ol.layer.Image({
         source: createSource(name),
-        visible: name === "Gjakova_2026_NDVI",
+        visible: name === "Gjakova_2016_NDVI",
         opacity: 0.85
     });
 }
@@ -406,6 +422,16 @@ map.on("singleclick", async function (event) {
 
     if (!selected) {
         showResult("Identifikimi", "Aktivizo një shtresë.");
+        return;
+    }
+
+    if (typeof layers[selected].getSource().getFeatureInfoUrl !== "function") {
+
+        showResult(
+            "Identifikimi",
+            "Kjo shtresë është publikuar si imazh PNG."
+        );
+
         return;
     }
 
