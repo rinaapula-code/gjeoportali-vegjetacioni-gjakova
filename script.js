@@ -11,7 +11,12 @@ const workspace = "vegjetacioni_gjakova";
 let wmsURL =
     "http://localhost:8080/geoserver/vegjetacioni_gjakova/wms";
 
-$("endpoint").value = wmsURL;
+// GitHub Pages: rasterat publikohen si PNG + WLD, pa lidhje lokale.
+const publicMode = location.hostname.endsWith(".github.io");
+
+$("endpoint").value = publicMode
+    ? new URL("./", location.href).href
+    : wmsURL;
 
 if (typeof ol === "undefined") {
     $("connectionStatus").textContent =
@@ -72,24 +77,104 @@ const checkboxes = {};
 
 const allDefinitions = groups.flatMap(g => g.layers);
 
-function createSource(name) {
+const rasterFiles = {
+    Gjakova_2016_RGB_Web: "2016-RGB",
+    Gjakova_2018_RGB_Web: "2018-RGB",
+    Gjakova_2026_RGB_Web: "2026_RGB",
+    Gjakova_2016_NDVI: "NDVI_2016",
+    Gjakova_2018_NDVI: "NDVI_2018",
+    Gjakova_2026_NDVI: "NDVI_2026",
+    Gjakova_2016vs2018: "2016vs2018",
+    Gjakova_2016vs2026: "2016vs2026",
+    Gjakova_2018vs2026: "2018vs2026"
+};
 
-    if (location.hostname === "rinaapula-code.github.io" &&
-        name === "Gjakova_2016_NDVI") {
+const metadataCache = new Map();
 
-        return new ol.source.ImageStatic({
-            url: "./NDVI_2016.png",
-            projection: "EPSG:3857",
-            imageExtent: [
-                2244765.1220,
-                5198423.2956,
-                2294377.3433,
-                5245278.7933
-            ],
-            interpolate: false
-        });
+// WLD ruan koordinatat e qendres se pikselit te pare.
+// Llogariten kufijte reale sipas permasave te secilit PNG.
+function worldExtent(worldText, width, height) {
+    const values = worldText.trim().split(/\s+/).map(Number);
+    if (values.length !== 6 || !values.every(Number.isFinite)) {
+        throw new Error("Skedari WLD nuk eshte i vlefshem.");
     }
+    const [A, D, B, E, C, F] = values;
+    if (A <= 0 || E >= 0 || Math.abs(D) > 1e-9 ||
+        Math.abs(B) > 1e-9 || width <= 0 || height <= 0) {
+        throw new Error("Gjeoreferencimi nuk mbeshtetet.");
+    }
+    const west = C - A / 2;
+    const north = F - E / 2;
+    return [west, north + height * E, west + width * A, north];
+}
 
+function loadRasterMetadata(name) {
+    if (metadataCache.has(name)) return metadataCache.get(name);
+    const base = rasterFiles[name];
+    if (!base) return Promise.reject(new Error("Raster i panjohur."));
+    const pngURL = "./" + base + ".png";
+    const wldURL = "./" + base + ".wld";
+
+    const dimensions = new Promise((resolve, reject) => {
+        const image = new Image();
+        image.onload = () => resolve([image.naturalWidth, image.naturalHeight]);
+        image.onerror = () => reject(new Error("Nuk u gjet PNG: " + pngURL));
+        image.src = pngURL;
+    });
+
+    const promise = Promise.all([
+        fetch(wldURL).then(response => {
+            if (!response.ok) throw new Error("Nuk u gjet WLD: " + wldURL);
+            return response.text();
+        }),
+        dimensions
+    ]).then(([worldText, size]) => ({
+        url: pngURL,
+        extent: worldExtent(worldText, size[0], size[1])
+    })).catch(error => {
+        metadataCache.delete(name);
+        throw error;
+    });
+
+    metadataCache.set(name, promise);
+    return promise;
+}
+
+function attachPublicSource(layer, name) {
+    if (layer.getSource() || layer.get("loadingRaster")) return;
+    layer.set("loadingRaster", true);
+    const base = rasterFiles[name];
+    $("connectionStatus").textContent = "Duke ngarkuar " + base + "...";
+
+    loadRasterMetadata(name).then(meta => {
+        const source = new ol.source.ImageStatic({
+            url: meta.url,
+            projection: "EPSG:3857",
+            imageExtent: meta.extent,
+            interpolate: name.includes("RGB")
+        });
+        source.on("imageloadend", () => {
+            if (layer.getVisible()) {
+                $("connectionStatus").textContent = "GitHub Pages: " + base + " u ngarkua.";
+            }
+        });
+        source.on("imageloaderror", () => {
+            metadataCache.delete(name);
+            layer.setSource(null);
+            $("connectionStatus").textContent = "Gabim gjatë ngarkimit: " + base + ".png";
+        });
+        layer.setSource(source);
+    }).catch(error => {
+        console.error(name, error);
+        $("connectionStatus").textContent =
+            "Nuk u ngarkua " + base + ". Kontrollo PNG dhe WLD në GitHub.";
+    }).finally(() => {
+        layer.set("loadingRaster", false);
+    });
+}
+
+// Burimi WMS mbetet per perdorim lokal me GeoServer.
+function createSource(name) {
     const source = new ol.source.ImageWMS({
         url: wmsURL,
         params: {
@@ -119,12 +204,20 @@ function createSource(name) {
     return source;
 }
 
-function createLayer(name) {
-    return new ol.layer.Image({
-        source: createSource(name),
+function createLayer(name, options = {}) {
+    const layer = new ol.layer.Image({
+        source: publicMode ? null : createSource(name),
         visible: name === "Gjakova_2016_NDVI",
-        opacity: 0.85
+        opacity: 0.85,
+        ...options
     });
+    if (publicMode) {
+        layer.on("change:visible", () => {
+            if (layer.getVisible()) attachPublicSource(layer, name);
+        });
+        if (layer.getVisible()) attachPublicSource(layer, name);
+    }
+    return layer;
 }
 
 allDefinitions.forEach(function ([name, title]) {
@@ -425,17 +518,24 @@ map.on("singleclick", async function (event) {
         return;
     }
 
-    if (typeof layers[selected].getSource().getFeatureInfoUrl !== "function") {
-
+    if (publicMode) {
+        const [lon, lat] = ol.proj.toLonLat(event.coordinate);
+        const title = allDefinitions.find(([name]) => name === selected)?.[1] || selected;
         showResult(
-            "Identifikimi",
-            "Kjo shtresë është publikuar si imazh PNG."
+            "Identifikimi – " + title,
+            "Lon: " + lon.toFixed(5) + "° | Lat: " + lat.toFixed(5) +
+            "°. Shtresa publike është imazh PNG. Vlerat origjinale të pikselit kërkojnë GeoServer."
         );
-
         return;
     }
 
-    const url = layers[selected].getSource()
+    const selectedSource = layers[selected].getSource();
+    if (!selectedSource || typeof selectedSource.getFeatureInfoUrl !== "function") {
+        showResult("Identifikimi", "Burimi i shtresës nuk është i disponueshëm.");
+        return;
+    }
+
+    const url = selectedSource
         .getFeatureInfoUrl(
             event.coordinate,
             map.getView().getResolution(),
@@ -581,8 +681,8 @@ function buildSwipe() {
         $("rightLayer").value
     ].forEach(function (name, index) {
 
-        const layer = new ol.layer.Image({
-            source: createSource(name),
+        const layer = createLayer(name, {
+            visible: true,
             opacity: Number($("opacity").value) / 100,
             zIndex: 10 + index
         });
@@ -716,7 +816,17 @@ $("print").onclick = function () {
 
 // LIDHJA ME GEOSERVER
 
+if (publicMode) {
+    $("endpoint").readOnly = true;
+    $("connect").disabled = true;
+    $("connect").title = "Versioni publik përdor PNG dhe WLD, pa GeoServer lokal.";
+    $("connectionStatus").textContent =
+        "Versioni publik – rasterat nga GitHub Pages.";
+}
+
 $("connect").onclick = function () {
+
+    if (publicMode) return;
 
     try {
 
